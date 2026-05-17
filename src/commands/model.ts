@@ -77,7 +77,7 @@ export const model: Command = {
       try {
         const output = execSync('opencode models', { encoding: 'utf-8' });
         const models = output.split('\n').map(sanitizeModel).filter(m => m);
-        
+
         if (models.length === 0) {
           await interaction.editReply('No models found.');
           return;
@@ -87,37 +87,50 @@ export const model: Command = {
         const groups: Record<string, string[]> = {};
         for (const m of models) {
           const [provider] = m.split('/');
-          if (!groups[provider]) groups[provider] = [];
-          groups[provider].push(m);
+          if (!groups[provider]) {
+            groups[provider] = [];
+          }
+          groups[provider].push(`• \`${m}\``);
         }
 
-        let response = '### 🤖 Available Models\n\n';
-        let isFirstMessage = true;
+        const messageChunks: string[] = [];
+        let currentChunk = '### 🤖 Available Models\n';
 
         for (const [provider, providerModels] of Object.entries(groups)) {
-          const providerBlock = `**${provider}**\n` +
-            providerModels.map(m => `• \`${m}\``).join('\n') + '\n\n';
+          const providerHeader = `\n**${provider}**\n`;
+          // If the whole provider block is too big to even start, handle it separately
+          if (currentChunk.length > 1 && currentChunk.length + providerHeader.length > 1900) {
+            messageChunks.push(currentChunk);
+            currentChunk = '';
+          }
+          currentChunk += providerHeader;
 
-          if (response.length + providerBlock.length > 1800 && response.length > 0) {
-            if (isFirstMessage) {
-              await interaction.editReply(response);
-              isFirstMessage = false;
-            } else {
-              await interaction.followUp({ content: response, flags: MessageFlags.Ephemeral });
+          for (const modelLine of providerModels) {
+            if (currentChunk.length + modelLine.length + 1 > 1900) {
+              messageChunks.push(currentChunk);
+              currentChunk = '';
             }
-            response = '';
-          }
-
-          response += providerBlock;
-        }
-
-        if (response) {
-          if (isFirstMessage) {
-            await interaction.editReply(response);
-          } else {
-            await interaction.followUp({ content: response, flags: MessageFlags.Ephemeral });
+            currentChunk += `${modelLine}\n`;
           }
         }
+        if (currentChunk) {
+          messageChunks.push(currentChunk);
+        }
+        
+        if (messageChunks.length > 0) {
+          const firstChunk = messageChunks.shift();
+          if (firstChunk) {
+            await interaction.editReply(firstChunk);
+          }
+          for (const chunk of messageChunks) {
+            if (chunk.trim()) { // Don't send empty follow-ups
+              await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
+            }
+          }
+        } else {
+            await interaction.editReply('No models to display.');
+        }
+
       } catch (error) {
         console.error('Failed to list models:', error);
         await interaction.editReply('❌ Failed to retrieve models from OpenCode CLI.');
